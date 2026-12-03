@@ -1,0 +1,51 @@
+name: Isolated LCS diagnostic
+on:
+  push:
+    branches: [diagnostic/manticore-lcs-20261203]
+permissions:
+  contents: read
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [dev-29.15.0-13685b0, 32.1.3]
+    steps:
+      - name: Start exact Manticore image
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          docker run -d --name manticore --rm manticoresearch/manticore:"$IMAGE"
+          for i in {1..60}; do
+            if docker exec manticore mysql -h127.0.0.1 -P9306 -e 'SHOW VERSION' 2>/dev/null; then exit 0; fi
+            sleep 1
+          done
+          docker logs manticore
+          exit 1
+      - name: Reproduce LCS with synthetic documents
+        run: |
+          docker exec -i manticore mysql -h127.0.0.1 -P9306 --batch --raw <<'SQL'
+          SHOW VERSION;
+          CREATE TABLE lcs_test(title text) min_infix_len='2';
+          INSERT INTO lcs_test(id,title) VALUES (1,'aa bb cc connector ALPHAMOTION 5864 aux 137 mm DN15 chr/white Alpha fittings'), (2,'aa bb cc dd connector ALPHAMIX 0185 ros round chr Alpha fittings');
+          SET profiling=1;
+          SELECT id,title,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_test WHERE MATCH('(@(title) ("alpha*") & ("*connectorfull*" | "otherconnector" | "*otherconnector*" | "connector" | "*connector*")) | (@(title) ("alpha" | "*alpha*"))') OPTION ranker=expr('sum(lcs*user_weight)*1000+bm25');
+          SHOW PLAN;
+          SELECT id,title,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_test WHERE MATCH('(@(title) ("alpha*") & ("*connectorfull*" | "*otherconnector*" | "connector" | "*connector*")) | (@(title) ("alpha" | "*alpha*"))') OPTION ranker=expr('sum(lcs*user_weight)*1000+bm25');
+          SHOW PLAN;
+          SELECT id,title,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_test WHERE MATCH('(@(title) ("alpha*") & ("*connectorfull*" | "otherconnector" | "*otherconnector*" | "connector" | "*connector*")) | (@(title) ("alpha" | "*alpha*"))') OPTION ranker=expr('sum(lccs*user_weight)*1000+bm25');
+          SELECT id,title,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_test WHERE MATCH('alpha* | missing1 | missing2 | missing3 | missing4 | missing5 | missing6 | missing7 | *alpha*') OPTION ranker=expr('sum(lcs*user_weight)*1000+bm25');
+          SHOW PLAN;
+          CREATE TABLE lcs_disk(title text) min_infix_len='2';
+          INSERT INTO lcs_disk(id,title) VALUES (1,'aa bb cc connector ALPHAMOTION 5864 aux 137 mm DN15 chr/white Alpha fittings');
+          FLUSH RAMCHUNK lcs_disk;
+          INSERT INTO lcs_disk(id,title) VALUES (2,'aa bb cc dd connector ALPHAMIX 0185 ros round chr Alpha fittings');
+          FLUSH RAMCHUNK lcs_disk;
+          SELECT id,title,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_disk WHERE MATCH('(@(title) ("alpha*") & ("*connectorfull*" | "otherconnector" | "*otherconnector*" | "connector" | "*connector*")) | (@(title) ("alpha" | "*alpha*"))') OPTION ranker=expr('sum(lcs*user_weight)*1000+bm25');
+          SHOW PLAN;
+          SQL
+      - name: Logs
+        if: failure()
+        run: docker logs manticore || true
