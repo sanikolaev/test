@@ -45,7 +45,43 @@ jobs:
           FLUSH RAMCHUNK lcs_disk;
           SELECT id,title,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_disk WHERE MATCH('(@(title) ("alpha*") & ("*connectorfull*" | "otherconnector" | "*otherconnector*" | "connector" | "*connector*")) | (@(title) ("alpha" | "*alpha*"))') OPTION ranker=expr('sum(lcs*user_weight)*1000+bm25');
           SHOW PLAN;
+          SELECT 'CASE duplicate-path original' AS test;
+          SELECT id,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_test WHERE MATCH('(@(title) ("alpha*") & ("*connectorfull*" | "otherconnector otherconnector" | "*otherconnector*" | "connector" | "*connector*")) | (@(title) ("alpha" | "*alpha*"))') OPTION ranker=expr('sum(lcs*user_weight)*1000+bm25');
+          SHOW PLAN;
+          SELECT 'CASE duplicate-path one nonmatching keyword removed' AS test;
+          SELECT id,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_test WHERE MATCH('(@(title) ("alpha*") & ("otherconnector otherconnector" | "*otherconnector*" | "connector" | "*connector*")) | (@(title) ("alpha" | "*alpha*"))') OPTION ranker=expr('sum(lcs*user_weight)*1000+bm25');
+          SHOW PLAN;
+          SELECT 'CASE duplicate-path lccs' AS test;
+          SELECT id,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_test WHERE MATCH('(@(title) ("alpha*") & ("*connectorfull*" | "otherconnector otherconnector" | "*otherconnector*" | "connector" | "*connector*")) | (@(title) ("alpha" | "*alpha*"))') OPTION ranker=expr('sum(lccs*user_weight)*1000+bm25');
+          CREATE TABLE lcs_simple(title text);
+          INSERT INTO lcs_simple(id,title) VALUES (1,'alpha a b c d e f g omega'), (2,'alpha a b c d omega');
+          SELECT 'CASE separate alternatives, matching gap' AS test;
+          SELECT id,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_simple WHERE MATCH('alpha | missing1 | missing2 | missing3 | missing4 | missing5 | missing6 | missing7 | omega') OPTION ranker=expr('sum(lcs*user_weight)*1000+bm25');
+          SHOW PLAN;
+          SELECT 'CASE separate alternatives, one nonmatching term removed' AS test;
+          SELECT id,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_simple WHERE MATCH('alpha | missing1 | missing2 | missing3 | missing4 | missing5 | missing6 | omega') OPTION ranker=expr('sum(lcs*user_weight)*1000+bm25');
+          SELECT 'CASE separate alternatives, LCCS' AS test;
+          SELECT id,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_simple WHERE MATCH('alpha | missing1 | missing2 | missing3 | missing4 | missing5 | missing6 | missing7 | omega') OPTION ranker=expr('sum(lccs*user_weight)*1000+bm25');
           SQL
+          # Create a larger synthetic dictionary: test if duplicate wildcard
+          # expansions change the effective hit stream when terms are common.
+          {
+            echo "CREATE TABLE lcs_large(title text) min_infix_len='2';"
+            echo "INSERT INTO lcs_large(id,title) VALUES (1,'aa bb cc connector ALPHAMOTION 5864 aux 137 mm DN15 chr/white Alpha fittings'), (2,'aa bb cc dd connector ALPHAMIX 0185 ros round chr Alpha fittings');"
+            for i in $(seq 3 302); do
+              echo "INSERT INTO lcs_large(id,title) VALUES ($i,'alpha alphamotion alphamix connector connectorfull otherconnector');"
+            done
+            echo 'FLUSH RAMCHUNK lcs_large;'
+            cat <<'SQL'
+          SET profiling=1;
+          SELECT 'CASE common wildcard expansions' AS test;
+          SELECT id,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_large WHERE MATCH('(@(title) ("alpha*") & ("*connectorfull*" | "otherconnector" | "*otherconnector*" | "connector" | "*connector*")) | (@(title) ("alpha" | "*alpha*"))') AND id IN (1,2) OPTION ranker=expr('sum(lcs*user_weight)*1000+bm25');
+          SHOW PLAN;
+          SELECT 'CASE common wildcard expansions + missing alternative' AS test;
+          SELECT id,WEIGHT(),PACKEDFACTORS({json=1}) FROM lcs_large WHERE MATCH('(@(title) ("alpha*") & ("*connectorfull*" | "extra" | "otherconnector" | "*otherconnector*" | "connector" | "*connector*")) | (@(title) ("alpha" | "*alpha*"))') AND id IN (1,2) OPTION ranker=expr('sum(lcs*user_weight)*1000+bm25');
+          SHOW PLAN;
+          SQL
+          } | docker exec -i manticore mysql -h127.0.0.1 -P9306 --batch --raw
       - name: Logs
         if: failure()
         run: docker logs manticore || true
